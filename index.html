@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>生猪养殖碳足迹核算系统 | Carbon Footprint Calculator</title>
+    <meta name="description" content="基于生命周期评价(LCA)的规模化生猪养殖碳足迹计算工具">
+    
+    <!-- 1. 引入 Tailwind CSS (样式库) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- 2. 引入 React 和 ReactDOM (锁定版本 v18.2.0) -->
+    <script crossorigin src="https://unpkg.com/react@18.2.0/umd/react.production.min.js"></script>
+    <script crossorigin src="https://unpkg.com/react-dom@18.2.0/umd/react-dom.production.min.js"></script>
+    
+    <!-- 3. 引入 Prop-types (Recharts 的 UMD 构建依赖此库，缺少会报错) -->
+    <script src="https://unpkg.com/prop-types@15.8.1/prop-types.min.js"></script>
+
+    <!-- 4. 引入 Recharts (锁定稳定版本 v2.10.3，避免最新版 UMD 兼容性问题) -->
+    <script src="https://unpkg.com/recharts@2.10.3/umd/Recharts.js"></script>
+    
+    <!-- 5. 引入 Babel -->
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+
+    <style>
+        body { font-family: system-ui, -apple-system, sans-serif; background-color: #f8fafc; }
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #f1f1f1; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+        const { useState, useMemo } = React;
+        
+        // 确保 Recharts 已正确加载
+        const { PieChart, Pie, Cell, BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } = window.Recharts || {};
+
+        if (!window.Recharts) {
+            console.error("Recharts library failed to load. Please check your internet connection.");
+        }
+
+        // --- 内置 SVG 图标组件 ---
+        const Icons = {
+            Leaf: () => <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M11 20A7 7 0 0 1 9.8 6.1C15.5 5 17 4.48 19 2c1 2 2 4.18 2 8 0 5.5-4.78 10-10 10Z"/><path d="M2 21c0-3 1.85-5.36 5.08-6C9.5 14.52 12 13 13 12"/></svg>,
+            Calculator: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="16" height="20" x="4" y="2" rx="2"/><line x1="8" x2="16" y1="6" y2="6"/><line x1="16" x2="16" y1="14" y2="18"/><path d="M16 10h.01"/><path d="M12 10h.01"/><path d="M8 10h.01"/><path d="M12 14h.01"/><path d="M8 14h.01"/><path d="M12 18h.01"/><path d="M8 18h.01"/></svg>,
+            Truck: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2"/><path d="M15 18H9"/><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14"/><circle cx="17" cy="18" r="2"/><circle cx="7" cy="18" r="2"/></svg>,
+            Droplet: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></svg>,
+            Activity: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>,
+            Info: () => <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></svg>
+        };
+
+        // --- 核心常量与排放因子 ---
+        const EMISSION_FACTORS = {
+            feedProduction: { corn: 0.39, soymeal: 0.12, wheatBran: 0.28, additives: 1.5 },
+            transport: 0.0001,
+            enteric: { sow: 12.7, finishing: 8.2, piglet: 2.5 },
+            manure: {
+                traditional: { sow: 600, finishing: 200, piglet: 30 },
+                biogas: { sow: 144, finishing: 48, piglet: 7.2 }
+            },
+            energy: { electricity: 0.88, diesel: 3.16 }
+        };
+
+        const COLORS = ['#059669', '#3b82f6', '#f59e0b', '#ef4444'];
+
+        const App = () => {
+            // --- 状态管理 ---
+            const [productionData, setProductionData] = useState({ annualOutputLW: 139092 * 110, fcr: 2.68 });
+            const [herdStructure, setHerdStructure] = useState({ sows: 7200, piglets: 18857, finishing: 59160 });
+            const [feedInputs, setFeedInputs] = useState({ 
+                cornRatio: 63, soyRatio: 18, wheatRatio: 13, 
+                cornDist: 325, soyDist: 493, wheatDist: 30, fertilizerReduction: 0 
+            });
+            const [farmManagement, setFarmManagement] = useState({ 
+                electricity: 9671000, diesel: 17650, manureSystem: 'biogas', biogasRecovery: true 
+            });
+
+            // --- 计算逻辑 ---
+            const results = useMemo(() => {
+                const totalFeed = productionData.annualOutputLW * productionData.fcr;
+                
+                // 原料量计算
+                const cornAmount = totalFeed * (feedInputs.cornRatio / 100);
+                const soyAmount = totalFeed * (feedInputs.soyRatio / 100);
+                const wheatAmount = totalFeed * (feedInputs.wheatRatio / 100);
+                
+                // 作物种植排放 (考虑氮肥减量)
+                const nFertilizerFactor = 1 - (feedInputs.fertilizerReduction / 100);
+                const calcCropEmission = (amount, baseFactor) => {
+                    // 假设氮肥占种植排放的40%
+                    return amount * (baseFactor * 0.4 * nFertilizerFactor + baseFactor * 0.6);
+                };
+
+                const cropEmissions = 
+                    calcCropEmission(cornAmount, EMISSION_FACTORS.feedProduction.corn) +
+                    calcCropEmission(soyAmount, EMISSION_FACTORS.feedProduction.soymeal) +
+                    calcCropEmission(wheatAmount, EMISSION_FACTORS.feedProduction.wheatBran);
+
+                // 运输排放
+                const transportEmissions = 
+                    (cornAmount * feedInputs.cornDist * EMISSION_FACTORS.transport) +
+                    (soyAmount * feedInputs.soyDist * EMISSION_FACTORS.transport) +
+                    (wheatAmount * feedInputs.wheatDist * EMISSION_FACTORS.transport);
+
+                const totalFeedEmissions = cropEmissions + transportEmissions;
+
+                // 肠道发酵
+                const entericEmissions = 
+                    (herdStructure.sows * EMISSION_FACTORS.enteric.sow) +
+                    (herdStructure.finishing * EMISSION_FACTORS.enteric.finishing) +
+                    (herdStructure.piglets * EMISSION_FACTORS.enteric.piglet);
+
+                // 粪便管理
+                const manureFactors = EMISSION_FACTORS.manure[farmManagement.manureSystem];
+                let manureEmissions = 
+                    (herdStructure.sows * manureFactors.sow) +
+                    (herdStructure.finishing * manureFactors.finishing) +
+                    (herdStructure.piglets * manureFactors.piglet);
+
+                // 能源抵扣
+                let energyOffset = 0;
+                if (farmManagement.manureSystem === 'biogas' && farmManagement.biogasRecovery) {
+                    energyOffset = 6610000 * EMISSION_FACTORS.energy.electricity;
+                }
+
+                // 能耗
+                const energyEmissions = 
+                    (farmManagement.electricity * EMISSION_FACTORS.energy.electricity) +
+                    (farmManagement.diesel * EMISSION_FACTORS.energy.diesel);
+
+                const totalEmissions = totalFeedEmissions + entericEmissions + manureEmissions + energyEmissions - energyOffset;
+                const cfPerKgLW = totalEmissions / productionData.annualOutputLW;
+
+                return {
+                    totalEmissions,
+                    cfPerKgLW,
+                    breakdown: [
+                        { name: '饲料生产', value: totalFeedEmissions },
+                        { name: '肠道发酵', value: entericEmissions },
+                        { name: '粪便管理', value: manureEmissions },
+                        { name: '猪场能耗', value: energyEmissions },
+                    ],
+                    transportEmissions,
+                    cropEmissions
+                };
+            }, [productionData, herdStructure, feedInputs, farmManagement]);
+
+            return (
+                <div className="min-h-screen py-8 px-4 sm:px-6">
+                    <div className="max-w-7xl mx-auto">
+                        
+                        {/* 头部 Banner */}
+                        <header className="bg-gradient-to-r from-emerald-800 to-teal-700 text-white p-8 rounded-2xl shadow-xl mb-8">
+                            <div className="flex items-center gap-4">
+                                <div className="p-3 bg-white/20 rounded-full backdrop-blur-sm">
+                                    <Icons.Leaf />
+                                </div>
+                                <div>
+                                    <h1 className="text-3xl font-bold tracking-tight">规模化生猪养殖碳足迹核算系统</h1>
+                                    <p className="text-emerald-100 text-sm mt-2 opacity-90">
+                                        基于《中国规模化生猪养殖碳足迹评估方法与案例研究》 | 生命周期评价 (LCA) 模型
+                                    </p>
+                                </div>
+                            </div>
+                        </header>
+
+                        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+                            
+                            {/* 左侧控制面板 (占 4/12) */}
+                            <div className="lg:col-span-4 space-y-6">
+                                
+                                {/* 生产基础数据 */}
+                                <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 transition-shadow hover:shadow-md">
+                                    <h3 className="font-bold text-emerald-800 flex items-center gap-2 mb-5 pb-3 border-b border-gray-100">
+                                        <Icons.Calculator /> 生产基础数据
+                                    </h3>
+                                    <div className="space-y-4">
+                                        <div>
+                                            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">年出栏总活重 (kg)</label>
+                                            <input type="number" value={productionData.annualOutputLW} onChange={(e) => setProductionData({...productionData, annualOutputLW: Number(e.target.value)})} 
+                                                className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 outline-none text-sm transition-all"/>
+                                        </div>
+                                        <div>
+                                            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">料肉比 (FCR)</label>
+                                            <input type="number" step="0.1" value={productionData.fcr} onChange={(e) => setProductionData({...productionData, fcr: Number(e.target.value)})} 
+                                                className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg focus:ring-2 focus:ring-emerald-500 outline-none text-sm transition-all"/>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3">
+                                            <div>
+                                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">母猪存栏</label>
+                                                <input type="number" value={herdStructure.sows} onChange={(e) => setHerdStructure({...herdStructure, sows: Number(e.target.value)})} 
+                                                    className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm"/>
+                                            </div>
+                                            <div>
+                                                <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">育肥猪存栏</label>
+                                                <input type="number" value={herdStructure.finishing} onChange={(e) => setHerdStructure({...herdStructure, finishing: Number(e.target.value)})} 
+                                                    className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg text-sm"/>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 饲料与运输 */}
+                                <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 transition-shadow hover:shadow-md">
+                                    <h3 className="font-bold text-emerald-800 flex items-center gap-2 mb-5 pb-3 border-b border-gray-100">
+                                        <Icons.Truck /> 饲料生产与运输
+                                    </h3>
+                                    <div className="space-y-4 text-sm">
+                                        <div className="grid grid-cols-2 gap-3 items-center">
+                                            <span className="text-gray-600 font-medium">玉米比例 (%)</span>
+                                            <input type="number" value={feedInputs.cornRatio} onChange={(e) => setFeedInputs({...feedInputs, cornRatio: Number(e.target.value)})} className="p-2 bg-gray-50 border border-gray-200 rounded-lg w-full"/>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3 items-center">
+                                            <span className="text-gray-600 font-medium">玉米运输 (km)</span>
+                                            <input type="number" value={feedInputs.cornDist} onChange={(e) => setFeedInputs({...feedInputs, cornDist: Number(e.target.value)})} className="p-2 bg-gray-50 border border-gray-200 rounded-lg w-full"/>
+                                        </div>
+                                        <div className="grid grid-cols-2 gap-3 items-center">
+                                            <span className="text-gray-600 font-medium">豆粕运输 (km)</span>
+                                            <input type="number" value={feedInputs.soyDist} onChange={(e) => setFeedInputs({...feedInputs, soyDist: Number(e.target.value)})} className="p-2 bg-gray-50 border border-gray-200 rounded-lg w-full"/>
+                                        </div>
+                                        
+                                        <div className="pt-4 border-t border-dashed border-gray-200 mt-2">
+                                            <label className="flex justify-between text-xs font-bold text-blue-600 mb-2">
+                                                <span>情景模拟：氮肥减量施用</span>
+                                                <span className="bg-blue-100 px-2 py-0.5 rounded text-blue-700">{feedInputs.fertilizerReduction}%</span>
+                                            </label>
+                                            <input type="range" min="0" max="50" value={feedInputs.fertilizerReduction} onChange={(e) => setFeedInputs({...feedInputs, fertilizerReduction: Number(e.target.value)})} 
+                                                className="w-full h-2 bg-gray-200 rounded-lg appearance-none cursor-pointer accent-blue-600"/>
+                                            <p className="text-xs text-gray-400 mt-2 italic">论文建议：减少过量施肥可降低约7%碳足迹</p>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 粪便与能耗 */}
+                                <div className="bg-white p-6 rounded-xl shadow-sm border border-gray-100 transition-shadow hover:shadow-md">
+                                    <h3 className="font-bold text-emerald-800 flex items-center gap-2 mb-5 pb-3 border-b border-gray-100">
+                                        <Icons.Droplet /> 粪便管理与能耗
+                                    </h3>
+                                    <div className="space-y-4 text-sm">
+                                        <div>
+                                            <label className="block text-gray-600 font-medium mb-2">粪便处理系统</label>
+                                            <select value={farmManagement.manureSystem} onChange={(e) => setFarmManagement({...farmManagement, manureSystem: e.target.value})} 
+                                                className="w-full p-2 bg-gray-50 border border-gray-200 rounded-lg outline-none focus:ring-2 focus:ring-emerald-500">
+                                                <option value="traditional">传统模式 (舍内深坑+氧化塘)</option>
+                                                <option value="biogas">现代模式 (厌氧发酵+沼气回收)</option>
+                                            </select>
+                                        </div>
+                                        
+                                        {farmManagement.manureSystem === 'biogas' && (
+                                            <div className="flex items-center gap-2 p-3 bg-emerald-50 rounded-lg border border-emerald-100">
+                                                <input type="checkbox" id="biogas" checked={farmManagement.biogasRecovery} onChange={(e) => setFarmManagement({...farmManagement, biogasRecovery: e.target.checked})} 
+                                                    className="w-4 h-4 text-emerald-600 rounded focus:ring-emerald-500"/>
+                                                <label htmlFor="biogas" className="text-emerald-800 font-medium cursor-pointer">包含沼气发电抵消排放</label>
+                                            </div>
+                                        )}
+
+                                        <div className="mt-4 pt-4 border-t border-dashed border-gray-200">
+                                            <label className="text-xs font-semibold text-gray-500 uppercase tracking-wide">年耗电量 (kWh)</label>
+                                            <input type="number" value={farmManagement.electricity} onChange={(e) => setFarmManagement({...farmManagement, electricity: Number(e.target.value)})} 
+                                                className="w-full mt-1 p-2 bg-gray-50 border border-gray-200 rounded-lg"/>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+
+                            {/* 右侧结果展示 (占 8/12) */}
+                            <div className="lg:col-span-8 space-y-6">
+                                
+                                {/* 核心指标卡片 */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    <div className="bg-gradient-to-br from-emerald-600 to-teal-600 text-white p-6 rounded-2xl shadow-lg transform transition hover:scale-[1.01]">
+                                        <h2 className="text-lg font-medium opacity-90 mb-1">单位活重碳足迹 (CF)</h2>
+                                        <div className="flex items-baseline gap-2 mt-2">
+                                            <span className="text-6xl font-bold tracking-tighter">{results.cfPerKgLW.toFixed(2)}</span>
+                                            <span className="text-xl font-medium opacity-80">kg CO₂-eq / kg LW</span>
+                                        </div>
+                                        <div className="mt-6 flex items-center gap-2 text-sm bg-white/20 p-2 rounded-lg backdrop-blur-md">
+                                            <Icons.Info />
+                                            <span>论文案例参考值: 2.72 kg CO₂-eq</span>
+                                        </div>
+                                    </div>
+
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-center">
+                                        <div className="text-gray-500 font-medium mb-2">年温室气体排放总量</div>
+                                        <div className="text-4xl font-bold text-gray-800 tracking-tight">
+                                            {(results.totalEmissions / 1000).toFixed(1)} 
+                                            <span className="text-lg font-normal text-gray-500 ml-2">吨 CO₂-eq</span>
+                                        </div>
+                                        <div className="mt-6 flex gap-3 text-xs font-bold">
+                                            <span className="px-3 py-1.5 bg-emerald-100 text-emerald-700 rounded-full">
+                                                饲料: {((results.breakdown[0].value / results.totalEmissions) * 100).toFixed(1)}%
+                                            </span>
+                                            <span className="px-3 py-1.5 bg-orange-100 text-orange-700 rounded-full">
+                                                粪便: {((results.breakdown[2].value / results.totalEmissions) * 100).toFixed(1)}%
+                                            </span>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 图表区域 */}
+                                <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                                    
+                                    {/* 饼图 */}
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 h-[400px] flex flex-col">
+                                        <h3 className="font-bold text-gray-700 mb-2 flex items-center gap-2">
+                                            <Icons.Activity /> 排放来源贡献分析
+                                        </h3>
+                                        <div className="flex-1 w-full min-h-0">
+                                            {/* 图表需要有数据才能渲染，加个简单的检查 */}
+                                            {results.totalEmissions > 0 && window.Recharts ? (
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <PieChart>
+                                                        <Pie
+                                                            data={results.breakdown}
+                                                            cx="50%"
+                                                            cy="50%"
+                                                            innerRadius={60}
+                                                            outerRadius={80}
+                                                            paddingAngle={5}
+                                                            dataKey="value"
+                                                        >
+                                                            {results.breakdown.map((entry, index) => (
+                                                                <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />
+                                                            ))}
+                                                        </Pie>
+                                                        <Tooltip 
+                                                            formatter={(value) => value.toFixed(0) + " kg"}
+                                                            contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'}}
+                                                        />
+                                                        <Legend verticalAlign="bottom" height={36}/>
+                                                    </PieChart>
+                                                </ResponsiveContainer>
+                                            ) : <div className="flex items-center justify-center h-full text-gray-400">Loading Chart...</div>}
+                                        </div>
+                                        <p className="text-xs text-gray-400 text-center mt-2 border-t pt-2">
+                                            *饲料生产通常贡献最大 (46%~66%)
+                                        </p>
+                                    </div>
+
+                                    {/* 柱状图 */}
+                                    <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 h-[400px] flex flex-col">
+                                        <h3 className="font-bold text-gray-700 mb-2 flex items-center gap-2">
+                                            <Icons.Leaf /> 饲料环节细分 (种植 vs 运输)
+                                        </h3>
+                                        <div className="flex-1 w-full min-h-0">
+                                            {results.totalEmissions > 0 && window.Recharts ? (
+                                                <ResponsiveContainer width="100%" height="100%">
+                                                    <BarChart
+                                                        data={[
+                                                            { name: '作物种植', value: results.cropEmissions },
+                                                            { name: '原料运输', value: results.transportEmissions },
+                                                        ]}
+                                                        margin={{ top: 20, right: 30, left: 20, bottom: 5 }}
+                                                    >
+                                                        <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f0f0f0"/>
+                                                        <XAxis dataKey="name" axisLine={false} tickLine={false} />
+                                                        <YAxis axisLine={false} tickLine={false} />
+                                                        <Tooltip cursor={{fill: '#f8fafc'}} contentStyle={{borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgba(0, 0, 0, 0.1)'}}/>
+                                                        <Bar dataKey="value" fill="#10b981" radius={[6, 6, 0, 0]} barSize={60} />
+                                                    </BarChart>
+                                                </ResponsiveContainer>
+                                            ) : <div className="flex items-center justify-center h-full text-gray-400">Loading Chart...</div>}
+                                        </div>
+                                        <div className="text-xs text-gray-500 mt-4 bg-amber-50 p-3 rounded-lg border border-amber-100">
+                                            <strong>减排建议：</strong> 论文指出，缩短饲料原料运输距离（如就地采购）和减少氮肥施用是降低饲料环节碳足迹的关键。
+                                        </div>
+                                    </div>
+                                </div>
+
+                                {/* 结论分析 */}
+                                <div className="bg-blue-50 p-6 rounded-2xl border border-blue-100">
+                                    <h3 className="font-bold text-blue-800 mb-3 flex items-center gap-2">
+                                        <Icons.Info /> 论文结论与减排策略匹配度分析
+                                    </h3>
+                                    <ul className="list-disc list-inside text-sm text-blue-900 space-y-2 ml-1">
+                                        <li>
+                                            当前计算结果 <strong className="bg-white px-2 py-0.5 rounded shadow-sm text-blue-700">{results.cfPerKgLW.toFixed(2)}</strong> 
+                                            {Math.abs(results.cfPerKgLW - 2.72) < 0.2 ? " 与论文案例值 (2.72) 非常接近。" : " 与论文参考值存在差异，建议检查运输距离或粪便管理模式。"}
+                                        </li>
+                                        <li>
+                                            <strong>粪便管理：</strong> 
+                                            {farmManagement.manureSystem === 'biogas' 
+                                                ? " 已采用厌氧发酵模式，相比传统模式可降低约76%的粪便管理排放。"
+                                                : " 当前为传统模式，建议升级为厌氧发酵+沼气回收系统以显著减排。"}
+                                        </li>
+                                        <li>
+                                            <strong>饲料运输：</strong> 当前玉米运输距离 {feedInputs.cornDist}km。如果能缩短至30km以内，可降低总碳足迹约11%。
+                                        </li>
+                                    </ul>
+                                </div>
+
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            );
+        };
+
+        const root = ReactDOM.createRoot(document.getElementById('root'));
+        root.render(<App />);
+    </script>
+</body>
+</html>
